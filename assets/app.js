@@ -910,7 +910,7 @@
     ctrl.appendChild(h('label', { class: 'bl-img-chk' }, bg, h('span', { text: 'Keep going in the background when this page is closed' })));
     ctrl.appendChild(h('label', { class: 'bl-img-chk' }, skip, h('span', { text: 'Don’t search images that look like DPF’s own (mark those in Library)' })));
     wrap.appendChild(section('Find sources for images without provenance', h('div', null,
-      h('p', { class: 'bl-img-muted', text: 'Checks each image with no provenance (ones used on the site first): an exact file match on Wikimedia Commons, then a name search compared picture-to-picture. Certain matches under an allowed license are recorded automatically; anything less certain waits for you below. Click a number to see that pile.' }),
+      h('p', { class: 'bl-img-muted', text: 'Checks each image with no provenance (ones used on the site first): an exact file match on Wikimedia Commons, then name searches compared picture-to-picture (cropped copies included). Certain matches under an allowed license are recorded automatically; anything less certain waits for you below. Click a number to see that pile.' }),
       ctrl, info, stats, listBox)));
     refresh().catch(function (e) { info.textContent = e.message; });
     poll = setInterval(function () { if (!driving && document.body.contains(wrap)) refresh().catch(function () {}); }, 15000);

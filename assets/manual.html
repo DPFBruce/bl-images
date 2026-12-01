@@ -159,7 +159,7 @@
   <p>Press <strong>Start</strong>. It checks every image that has no provenance, images used on the site first, and keeps going in the background if you close the page (untick that box to run only while the page is open). For each image:</p>
   <ul>
     <li><strong>Exact file match</strong>: Wikimedia Commons indexes every file's fingerprint, so an image downloaded from Commons and uploaded unchanged is found with certainty.</li>
-    <li><strong>Visual match</strong>: the file name is turned into a search on Commons (then Openverse), results of a different shape are ignored, and each remaining one is compared picture-to-picture (a difference out of 64; 0 = identical).</li>
+    <li><strong>Visual match</strong>: the file name is turned into searches on Commons (then Openverse) — the full name, then the name without filler words like “Photo” or “Govt”, then just the person's name — and each result is compared picture-to-picture (a difference out of 64; 0 = identical). Cropped copies are recognised too; those always wait for your review.</li>
     <li><strong>Name clues</strong>, no searching: stock-agency names (Shutterstock, Getty…) and news-site names (NYT, AP, Reuters…). Images that look like DPF's own are skipped by default so you can mark them in Library instead.</li>
   </ul>
   <p>Click any number to see that pile:</p>

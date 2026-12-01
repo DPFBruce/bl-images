@@ -37,8 +37,13 @@ function bl_img_dhash_path( $file ) {
 	if ( ! $im ) {
 		return '';
 	}
+	return bl_img_dhash_gd( $im, 0, 0, imagesx( $im ), imagesy( $im ) );
+}
+
+/** dHash of a rectangle of a GD image (lets the matcher compare crops). */
+function bl_img_dhash_gd( $im, $sx, $sy, $sw, $sh ) {
 	$small = imagecreatetruecolor( 9, 8 );
-	imagecopyresampled( $small, $im, 0, 0, 0, 0, 9, 8, imagesx( $im ), imagesy( $im ) );
+	imagecopyresampled( $small, $im, 0, 0, (int) $sx, (int) $sy, 9, 8, max( 1, (int) $sw ), max( 1, (int) $sh ) );
 	$bits = '';
 	for ( $y = 0; $y < 8; $y++ ) {
 		$prev = null;

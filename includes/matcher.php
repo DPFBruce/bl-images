@@ -88,7 +88,7 @@ function bl_img_match_query( $id ) {
 		$t = html_entity_decode( (string) $raw, ENT_QUOTES, 'UTF-8' );
 		$t = preg_replace( array( '/-\d+x\d+$/', '/-scaled$/', '/-e\d{10,}$/', '/\.(jpe?g|png|gif|webp)$/i' ), '', $t );
 		$t = preg_replace( '/[_\-\.\(\)\[\],]+/', ' ', $t );
-		$t = preg_replace( '/([a-z])([A-Z])/', '$1 $2', $t ); // camelCase → words
+		$t = preg_replace( '/(?<=[a-z]{3})(?=[A-Z])/', ' ', $t ); // camelCase → words, but keep "ToForest", "DeWine", "McNally"
 		$words = array();
 		foreach ( preg_split( '/\s+/', trim( $t ) ) as $w ) {
 			$lw = strtolower( $w );
@@ -113,6 +113,33 @@ function bl_img_match_query( $id ) {
 		}
 	}
 	return $best;
+}
+
+/**
+ * Up to three searches, most specific first: the full cleaned name, the name
+ * without filler words ("Photo", "Govt", "DPF Supporter", state names…), and
+ * just the first two name words (usually a person's name). Commons requires
+ * every word to match, so extra words from file names otherwise find nothing.
+ */
+function bl_img_match_queries( $id ) {
+	$q = bl_img_match_query( $id );
+	if ( '' === $q ) {
+		return array();
+	}
+	$filler = array( 'photo', 'photos', 'govt', 'government', 'gov', 'us', 'usa', 'official', 'portrait', 'headshot', 'dpf', 'supporter', 'board', 'member', 'cropped', 'crop', 'ed', 'rev', 'mobile', 'desktop', 'sq', 'com', 'org', 'net', 'tdoc', 'cdcr', 'doc', 'ap', 'nyt', 'credit', 'courtesy', 'square', 'format', 'image', 'pic', 'new', 'updated', 'final', 'prof', 'dr', 'mr', 'ms', 'mrs', 'jr', 'sr', 'gov', 'governor', 'sen', 'senator', 'rep', 'judge', 'justice', 'fr', 'father', 'sister', 'rabbi', 'pastor', 'reverend', 'da', 'district', 'attorney', 'wash',
+		'alabama', 'al', 'texas', 'tx', 'ohio', 'oh', 'california', 'ca', 'florida', 'fl', 'virginia', 'va', 'oklahoma', 'ok', 'georgia', 'ga', 'tennessee', 'tn', 'arizona', 'az', 'louisiana', 'la', 'missouri', 'mo', 'indiana', 'south', 'carolina', 'sc', 'nc', 'idaho', 'utah', 'nevada', 'nv' );
+	$words = array_values( array_filter( preg_split( '/[\s:;—–]+/u', $q ), function ( $w ) { return '' !== $w; } ) );
+	$clean = array_values( array_filter( $words, function ( $w ) use ( $filler ) { return ! in_array( strtolower( trim( $w, ".,'`\"" ) ), $filler, true ); } ) );
+	$out   = array( $q );
+	if ( count( $clean ) >= 2 ) {
+		$out[] = implode( ' ', $clean );
+		$names = array_values( array_filter( $clean, function ( $w ) { return preg_match( '/^[A-Z]/u', $w ) && ! preg_match( '/^(19|20)\d\d$/', $w ); } ) );
+		if ( count( $names ) >= 2 ) {
+			$n     = count( $names ); // a person's name usually ENDS the title ("… District Attorney George Gascon")
+			$out[] = $names[ $n - 2 ] . ' ' . $names[ $n - 1 ];
+		}
+	}
+	return array_values( array_unique( array_map( 'trim', $out ) ) );
 }
 
 /** Local files whose exact bytes might exist on Commons (current file, pre-"-scaled" original, pre-WebP original). */
@@ -211,21 +238,48 @@ function bl_img_match_search_openverse( $q, &$state ) {
 	return $out;
 }
 
-/** dHash of a remote thumbnail ('' on failure). */
-function bl_img_remote_dhash( $url ) {
+/**
+ * dHash of a remote thumbnail. When its shape differs from ours (a crop), also
+ * returns hashes of crops of it at OUR shape — top / centre / bottom (or left /
+ * centre / right) — so a cropped copy can still be recognised. Throws on 429.
+ */
+function bl_img_remote_dhashes( $url, $target_ar ) {
 	if ( ! $url ) {
-		return '';
+		return array( 'full' => '', 'crops' => array() );
 	}
-	$tmp = wp_tempnam( 'bl-img-cand' );
-	$r   = wp_safe_remote_get( $url, array( 'timeout' => 12, 'stream' => true, 'filename' => $tmp, 'limit_response_size' => 4 * 1048576, 'user-agent' => bl_img_user_agent_header() ) );
+	$tmp  = wp_tempnam( 'bl-img-cand' );
+	$r    = wp_safe_remote_get( $url, array( 'timeout' => 12, 'stream' => true, 'filename' => $tmp, 'limit_response_size' => 4 * 1048576, 'user-agent' => bl_img_user_agent_header() ) );
 	$code = is_wp_error( $r ) ? 0 : (int) wp_remote_retrieve_response_code( $r );
 	if ( 429 === $code || 503 === $code ) {
 		@unlink( $tmp );
 		throw new RuntimeException( 'Rate-limited by ' . wp_parse_url( $url, PHP_URL_HOST ) . ' — pausing, will retry' );
 	}
-	$h = 200 === $code ? bl_img_dhash_path( $tmp ) : '';
+	$out = array( 'full' => '', 'crops' => array() );
+	$im  = 200 === $code ? @imagecreatefromstring( (string) file_get_contents( $tmp ) ) : false;
 	@unlink( $tmp );
-	return $h;
+	if ( ! $im ) {
+		return $out;
+	}
+	$w = imagesx( $im );
+	$h = imagesy( $im );
+	$out['full'] = bl_img_dhash_gd( $im, 0, 0, $w, $h );
+	if ( $target_ar && $w && $h ) {
+		$car = $w / $h;
+		if ( abs( $car - $target_ar ) / $target_ar > 0.02 ) {
+			if ( $car < $target_ar ) { // candidate is taller: slide a full-width window down it
+				$ch = (int) round( $w / $target_ar );
+				foreach ( array( 0, 0.5, 1 ) as $f ) {
+					$out['crops'][] = bl_img_dhash_gd( $im, 0, (int) round( ( $h - $ch ) * $f ), $w, $ch );
+				}
+			} else {                  // candidate is wider: slide a full-height window across it
+				$cw = (int) round( $h * $target_ar );
+				foreach ( array( 0, 0.5, 1 ) as $f ) {
+					$out['crops'][] = bl_img_dhash_gd( $im, (int) round( ( $w - $cw ) * $f ), 0, $cw, $h );
+				}
+			}
+		}
+	}
+	return $out;
 }
 
 /* ------------------------------------------------------------------ *
@@ -272,13 +326,14 @@ function bl_img_match_one( $id, &$state ) {
 		}
 	}
 
-	// 2. Visual match via a name search.
-	$q = bl_img_match_query( $id );
-	$res['query'] = $q;
-	if ( '' === $q ) {
+	// 2. Visual match via name searches (most specific first).
+	$queries      = bl_img_match_queries( $id );
+	$res['query'] = $queries ? implode( ' | ', $queries ) : '';
+	if ( ! $queries ) {
 		$res['reason'] = 'File name gives nothing to search for';
 		return $set( 'none' );
 	}
+	$q    = $queries[0];
 	$ours = (string) get_post_meta( $id, '_bl_img_dhash', true );
 	if ( 16 !== strlen( $ours ) ) {
 		$ours = bl_img_dhash( $id );
@@ -296,15 +351,24 @@ function bl_img_match_one( $id, &$state ) {
 
 	$score = function ( $items ) use ( $ours, $ar ) {
 		$out = array();
-		foreach ( array_slice( $items, 0, 10 ) as $it ) {
-			$car  = ! empty( $it['width'] ) && ! empty( $it['height'] ) ? $it['width'] / $it['height'] : 0;
-			$ard  = $ar && $car ? abs( $car - $ar ) / $ar : 1;
-			if ( $ar && $car && $ard > 0.04 ) {
-				continue; // different shape — can't be the same picture
+		foreach ( array_slice( $items, 0, 12 ) as $it ) {
+			$car = ! empty( $it['width'] ) && ! empty( $it['height'] ) ? $it['width'] / $it['height'] : 0;
+			$ard = $ar && $car ? abs( $car - $ar ) / $ar : 0;
+			if ( $ard > 0.45 ) {
+				continue; // far too different in shape to be a crop of the same picture
 			}
-			$h = bl_img_remote_dhash( $it['thumb'] );
-			if ( ! $h ) {
+			$hs = bl_img_remote_dhashes( $it['thumb'], $ar );
+			if ( ! $hs['full'] ) {
 				continue;
+			}
+			$d       = bl_img_hash_distance( $ours, $hs['full'] );
+			$cropped = false;
+			foreach ( $hs['crops'] as $ch ) {
+				$cd = bl_img_hash_distance( $ours, $ch );
+				if ( $cd < $d ) {
+					$d       = $cd;
+					$cropped = true;
+				}
 			}
 			$out[] = array(
 				'source'        => $it['source'],
@@ -317,16 +381,30 @@ function bl_img_match_one( $id, &$state ) {
 				'license'       => $it['license']['short'],
 				'tier'          => $it['license']['tier'],
 				'allowed'       => bl_img_license_allowed( $it['license'] ),
-				'distance'      => bl_img_hash_distance( $ours, $h ),
+				'distance'      => $d,
 				'aspect_diff'   => round( $ard, 4 ),
+				'cropped'       => $cropped,
 			);
 		}
 		return $out;
 	};
-	$found = $score( bl_img_match_search_commons( $q ) );
+	$seen  = array();
+	$items = array();
+	foreach ( $queries as $qq ) {
+		foreach ( bl_img_match_search_commons( $qq ) as $it ) {
+			if ( ! isset( $seen[ $it['uid'] ] ) ) {
+				$seen[ $it['uid'] ] = 1;
+				$items[]            = $it;
+			}
+		}
+		if ( count( $items ) >= 8 ) {
+			break;
+		}
+	}
+	$found = $score( $items );
 	$bestd = $found ? min( wp_list_pluck( $found, 'distance' ) ) : 64;
 	if ( $bestd > 3 ) {
-		$found = array_merge( $found, $score( bl_img_match_search_openverse( $q, $state ) ) );
+		$found = array_merge( $found, $score( bl_img_match_search_openverse( isset( $queries[1] ) ? $queries[1] : $q, $state ) ) );
 	}
 	usort( $found, function ( $a, $b ) { return $a['distance'] - $b['distance']; } );
 	$found             = array_values( array_filter( $found, function ( $c ) { return $c['distance'] <= 12; } ) );
@@ -337,7 +415,7 @@ function bl_img_match_one( $id, &$state ) {
 		return $set( 'none' );
 	}
 	$best = $found[0];
-	if ( $best['distance'] <= 2 && $best['aspect_diff'] <= 0.015 ) {
+	if ( $best['distance'] <= 2 && $best['aspect_diff'] <= 0.015 && empty( $best['cropped'] ) ) {
 		$a = bl_img_match_adopt( $id, $best['source'], $best['source_id'], 'visual match (fingerprint distance ' . $best['distance'] . '/64, same shape) via name search “' . $q . '”', $best['distance'], null );
 		if ( is_wp_error( $a ) ) {
 			$res['reason'] = $a->get_error_message();
@@ -346,7 +424,7 @@ function bl_img_match_one( $id, &$state ) {
 		return $set( $a['status'] );
 	}
 	if ( $best['distance'] <= 10 ) {
-		$res['reason'] = 'Similar image found — please compare';
+		$res['reason'] = ! empty( $best['cropped'] ) ? 'Looks like a crop of this image — please compare' : 'Similar image found — please compare';
 		return $set( 'review' );
 	}
 	$res['reason'] = 'Only distant look-alikes found';
