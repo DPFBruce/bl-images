@@ -59,7 +59,7 @@ function bl_img_audit_row( $id ) {
 		'match'     => (string) get_post_meta( $id, '_bl_img_match_status', true ),
 		'file'      => basename( (string) get_post_meta( $id, '_wp_attached_file', true ) ),
 		'id'        => (int) $id,
-		'title'     => $p ? $p->post_title : '',
+		'title'     => $p ? html_entity_decode( $p->post_title, ENT_QUOTES, 'UTF-8' ) : '',
 		'thumb'     => $th ? $th[0] : '',
 		'date'      => $p ? substr( $p->post_date, 0, 10 ) : '',
 		'mime'      => $p ? str_replace( 'image/', '', $p->post_mime_type ) : '',

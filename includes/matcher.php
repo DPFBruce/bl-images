@@ -510,7 +510,7 @@ function bl_img_match_step( $budget = 20 ) {
 			$status = 'error';
 		}
 		$state['processed']++;
-		$done[] = array( 'id' => $id, 'status' => $status, 'title' => get_the_title( $id ) );
+		$done[] = array( 'id' => $id, 'status' => $status, 'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ) );
 	}
 	$state['last_run'] = bl_img_now_utc();
 	bl_img_match_save_state( $state );
@@ -603,7 +603,7 @@ function bl_img_match_list( $status, $page, $per = 30 ) {
 		$m      = get_post_meta( (int) $id, '_bl_img_match', true );
 		$rows[] = array(
 			'id'      => (int) $id,
-			'title'   => get_the_title( $id ),
+			'title'   => html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ),
 			'file'    => basename( (string) get_post_meta( $id, '_wp_attached_file', true ) ),
 			'thumb'   => $th ? $th[0] : '',
 			'used'    => bl_img_usage_count( (int) $id ),

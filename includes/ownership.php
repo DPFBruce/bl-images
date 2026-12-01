@@ -78,14 +78,14 @@ function bl_img_likely_dpf_reasons( $id ) {
 			$id
 		) );
 		if ( $t ) {
-			$reasons[ 'used on “' . wp_strip_all_tags( $t ) . '”' ] = 1;
+			$reasons[ 'used on “' . html_entity_decode( wp_strip_all_tags( $t ), ENT_QUOTES, 'UTF-8' ) . '”' ] = 1;
 		}
 		$parent = (int) wp_get_post_parent_id( $id );
 		if ( $parent ) {
 			$pt = (string) get_the_title( $parent );
 			foreach ( $words as $w ) {
 				if ( false !== stripos( $pt, $w ) ) {
-					$reasons[ 'uploaded to “' . wp_strip_all_tags( $pt ) . '”' ] = 1;
+					$reasons[ 'uploaded to “' . html_entity_decode( wp_strip_all_tags( $pt ), ENT_QUOTES, 'UTF-8' ) . '”' ] = 1;
 					break;
 				}
 			}
