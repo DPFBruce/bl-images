@@ -20,14 +20,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** 64-bit dHash of an attachment (hex), from its medium rendition. */
 function bl_img_dhash( $attachment_id ) {
-	$src = wp_get_attachment_image_src( $attachment_id, 'medium' );
 	$file = get_attached_file( $attachment_id );
-	if ( $src && ! empty( $src[0] ) ) {
-		$meta = wp_get_attachment_metadata( $attachment_id );
-		if ( ! empty( $meta['sizes']['medium']['file'] ) ) {
-			$file = trailingslashit( dirname( $file ) ) . $meta['sizes']['medium']['file'];
-		}
+	$meta = wp_get_attachment_metadata( $attachment_id );
+	if ( $file && ! empty( $meta['sizes']['medium']['file'] ) ) {
+		$file = trailingslashit( dirname( $file ) ) . $meta['sizes']['medium']['file'];
 	}
+	return bl_img_dhash_path( $file );
+}
+
+/** 64-bit difference hash (hex) of any image file GD can read. */
+function bl_img_dhash_path( $file ) {
 	if ( ! $file || ! file_exists( $file ) || ! function_exists( 'imagecreatefromstring' ) ) {
 		return '';
 	}
@@ -54,6 +56,29 @@ function bl_img_dhash( $attachment_id ) {
 		$hex .= dechex( bindec( $nib ) );
 	}
 	return $hex;
+}
+
+/** Bit distance between two 16-hex-char dHashes (64 = completely different / unknown). */
+function bl_img_hash_distance( $a, $b ) {
+	if ( 16 !== strlen( (string) $a ) || 16 !== strlen( (string) $b ) ) {
+		return 64;
+	}
+	$d = 0;
+	for ( $i = 0; $i < 16; $i++ ) {
+		$x = hexdec( $a[ $i ] ) ^ hexdec( $b[ $i ] );
+		$d += ( $x & 1 ) + ( ( $x >> 1 ) & 1 ) + ( ( $x >> 2 ) & 1 ) + ( ( $x >> 3 ) & 1 );
+	}
+	return $d;
+}
+
+/** Ones in a dHash — near 0 or 64 means a near-blank image whose hash means little. */
+function bl_img_hash_popcount( $h ) {
+	$n = 0;
+	foreach ( str_split( (string) $h ) as $c ) {
+		$x  = hexdec( $c );
+		$n += ( $x & 1 ) + ( ( $x >> 1 ) & 1 ) + ( ( $x >> 2 ) & 1 ) + ( ( $x >> 3 ) & 1 );
+	}
+	return $n;
 }
 
 /** Batch: hash every image that lacks a current hash. */

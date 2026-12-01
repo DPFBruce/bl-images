@@ -102,9 +102,48 @@ add_action( 'rest_api_init', function () {
 	}, 'bl_img_can_import' );
 
 	/* ---------- library + item ---------- */
-	$R( '/library', 'GET', function ( $r ) {
-		return bl_img_audit( array( 'page' => (int) $r['page'], 'per' => (int) $r['per'], 'filter' => sanitize_key( (string) $r['filter'] ), 's' => sanitize_text_field( (string) $r['s'] ) ) );
+	$lib_args = function ( $r ) {
+		return array( 'page' => (int) $r['page'], 'per' => (int) $r['per'], 'filter' => sanitize_key( (string) $r['filter'] ), 's' => sanitize_text_field( (string) $r['s'] ), 'month' => sanitize_text_field( (string) $r['month'] ), 'usedon' => sanitize_text_field( (string) $r['usedon'] ) );
+	};
+	$R( '/library', 'GET', function ( $r ) use ( $lib_args ) {
+		return bl_img_audit( $lib_args( $r ) );
 	}, 'bl_img_can_import' );
+	$R( '/library/ids', 'GET', function ( $r ) use ( $lib_args ) {
+		return array( 'ids' => bl_img_audit( array( 'ids_only' => true ) + $lib_args( $r ) ) );
+	}, 'bl_img_can_import' );
+	$R( '/library/months', 'GET', function () {
+		return bl_img_unverified_months();
+	}, 'bl_img_can_import' );
+	$R( '/library/mark-dpf', 'POST', function ( $r ) {
+		$p = $r->get_json_params();
+		return bl_img_mark_dpf_owned( isset( $p['ids'] ) ? (array) $p['ids'] : array(), $p );
+	}, 'bl_img_can_admin' );
+
+	/* ---------- source matcher ---------- */
+	$R( '/match/status', 'GET', function () {
+		return bl_img_match_status();
+	}, 'bl_img_can_admin' );
+	$R( '/match/step', 'POST', function () {
+		return bl_img_match_step( 20 );
+	}, 'bl_img_can_admin' );
+	$R( '/match/control', 'POST', function ( $r ) {
+		return bl_img_match_control( (array) $r->get_json_params() );
+	}, 'bl_img_can_admin' );
+	$R( '/match/requeue', 'POST', function ( $r ) {
+		$p = $r->get_json_params();
+		return array( 'requeued' => bl_img_match_requeue( isset( $p['statuses'] ) ? (array) $p['statuses'] : array() ) );
+	}, 'bl_img_can_admin' );
+	$R( '/match/list', 'GET', function ( $r ) {
+		return bl_img_match_list( (string) $r['status'], (int) $r['page'] );
+	}, 'bl_img_can_admin' );
+	$R( '/match/accept', 'POST', function ( $r ) {
+		$p = $r->get_json_params();
+		return bl_img_match_accept( (int) $p['id'], (int) $p['idx'] );
+	}, 'bl_img_can_admin' );
+	$R( '/match/reject', 'POST', function ( $r ) {
+		$p = $r->get_json_params();
+		return bl_img_match_reject( (int) $p['id'] );
+	}, 'bl_img_can_admin' );
 
 	register_rest_route( $ns, '/item/(?P<id>\d+)', array(
 		array( 'methods' => 'GET', 'permission_callback' => 'bl_img_can_edit_item', 'callback' => function ( $r ) {

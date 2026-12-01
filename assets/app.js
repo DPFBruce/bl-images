@@ -309,39 +309,182 @@
   }
 
   /* ================================================================ LIBRARY + ITEM */
+  /* Freeze the page under any modal / drawer: no scroll (incl. iOS touch), no
+   * layout shift when the scrollbar goes away, scroll position restored. Nestable. */
+  var lockN = 0, lockY = 0, lockPad = '';
+  function lockScroll() {
+    if (lockN++ > 0) return;
+    lockY = window.scrollY || document.documentElement.scrollTop || 0;
+    var sb = window.innerWidth - document.documentElement.clientWidth;
+    var b = document.body.style;
+    lockPad = b.paddingRight;
+    b.position = 'fixed'; b.top = (-lockY) + 'px'; b.left = '0'; b.right = '0'; b.width = '100%';
+    if (sb > 0) b.paddingRight = sb + 'px';
+    document.documentElement.style.overflow = 'hidden';
+  }
+  function unlockScroll() {
+    if (lockN === 0 || --lockN > 0) return;
+    var b = document.body.style;
+    b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = ''; b.paddingRight = lockPad;
+    document.documentElement.style.overflow = '';
+    window.scrollTo(0, lockY);
+  }
+
+  /* ================================================================ LIBRARY + ITEM */
   function viewLibrary(root) {
-    var st = { s: '', filter: 'all', page: 1 };
+    var params = new URLSearchParams(location.search);
+    var st = { s: '', filter: params.get('filter') || 'all', page: 1, month: '', usedon: '', per: 48 };
+    var sel = {};               // id → true
+    var pageIds = [];           // ids on the current page, in order
+    var lastClicked = null;     // for shift-click ranges
     var top = h('div', { class: 'bl-img-libbar' });
+    var selbar = h('div', { class: 'bl-img-selbar bl-img-selbar--lib' });
     var grid = h('div', { class: 'bl-img-grid bl-img-grid--lib' });
     var foot = h('div', { class: 'bl-img-foot' });
     var drawer = h('div', { class: 'bl-img-drawer', hidden: true });
-    var q = h('input', { type: 'search', placeholder: 'Search title, alt text, creator, credit, keywords…' });
-    var f = select('filter', [['all', 'All images'], ['issues', 'Has issues'], ['unverified', 'No provenance'], ['people', 'People need a release'], ['unused', 'Not used anywhere'], ['notwebp', 'Not WebP'], ['noalt', 'Missing alt text']], 'all');
-    top.appendChild(h('form', { onsubmit: function (e) { e.preventDefault(); st.s = q.value; st.filter = f.value; st.page = 1; load(); } }, q, f, h('button', { class: 'button', type: 'submit' }, 'Search')));
-    root.appendChild(top); root.appendChild(grid); root.appendChild(foot); root.appendChild(drawer);
+    var drawerOpen = false;
+    var q = h('input', { type: 'search', placeholder: 'Search title, file name, alt text, creator, keywords…' });
+    var f = select('filter', [['all', 'All images'], ['unverified', 'No provenance'], ['unverified_used', 'No provenance — used on the site'], ['likely', 'Probably ours (no provenance yet)'], ['issues', 'Has issues'], ['people', 'People need a release'], ['used', 'Used on the site'], ['unused', 'Not used anywhere'], ['notwebp', 'Not WebP'], ['noalt', 'Missing alt text']], st.filter);
+    var month = select('month', [['', 'Any upload month']], '');
+    var usedon = h('input', { type: 'search', class: 'bl-img-usedon', placeholder: 'Used on a page titled… (e.g. Awards)' });
+    api('library/months').then(function (rows) {
+      rows.forEach(function (r) { var d = new Date(r.m + '-15'); month.appendChild(h('option', { value: r.m, text: d.toLocaleString(undefined, { month: 'long', year: 'numeric' }) + ' — ' + r.n + ' without provenance' })); });
+    }).catch(function () {});
+    function apply() { st.s = q.value.trim(); st.filter = f.value; st.month = month.value; st.usedon = usedon.value.trim(); st.page = 1; load(); }
+    [f, month].forEach(function (x) { x.addEventListener('change', apply); });
+    top.appendChild(h('form', { onsubmit: function (e) { e.preventDefault(); apply(); } }, q, f, month, usedon, h('button', { class: 'button', type: 'submit' }, 'Search')));
+    root.appendChild(top); root.appendChild(selbar); root.appendChild(grid); root.appendChild(foot); root.appendChild(drawer);
+
+    function qargs(extra) { return qs(Object.assign({ s: st.s, filter: st.filter, month: st.month, usedon: st.usedon }, extra || {})); }
+    function nSel() { return Object.keys(sel).length; }
+    function paintSel() {
+      Array.prototype.forEach.call(grid.querySelectorAll('.bl-img-card'), function (c) {
+        var on = !!sel[c.dataset.id];
+        c.classList.toggle('is-sel', on);
+        var cb = c.querySelector('.bl-img-pick input'); if (cb) cb.checked = on;
+      });
+      clear(selbar);
+      var n = nSel();
+      selbar.appendChild(btn('Select all on this page', function () { pageIds.forEach(function (id) { sel[id] = true; }); paintSel(); }));
+      selbar.appendChild(btn('Select all ' + (st.total || 0) + ' matching', function (e) {
+        var b = e.target; busy(b, true, 'Selecting…');
+        api('library/ids' + qargs()).then(function (d) { d.ids.forEach(function (id) { sel[id] = true; }); busy(b, false); paintSel(); }).catch(function (er) { busy(b, false); toast(er.message, true); });
+      }));
+      if (n) {
+        selbar.appendChild(btn('Clear selection', function () { sel = {}; paintSel(); }));
+        selbar.appendChild(h('strong', { class: 'bl-img-selcount', text: n + ' selected' }));
+        if (C.isAdmin) selbar.appendChild(btn('Mark ' + n + ' as DPF-owned…', function () { markDialog(Object.keys(sel).map(Number)); }, 'button-primary'));
+      } else {
+        selbar.appendChild(h('span', { class: 'bl-img-muted', text: 'Tick images (shift-click for a range) to mark them as DPF’s own.' }));
+      }
+    }
+    function toggle(id, ev) {
+      if (ev && ev.shiftKey && lastClicked !== null) {
+        var a = pageIds.indexOf(lastClicked), b = pageIds.indexOf(id);
+        if (a > -1 && b > -1) {
+          var on = !sel[id];
+          pageIds.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(function (x) { if (on) sel[x] = true; else delete sel[x]; });
+          lastClicked = id; paintSel(); return;
+        }
+      }
+      if (sel[id]) delete sel[id]; else sel[id] = true;
+      lastClicked = id; paintSel();
+    }
     function load() {
       clear(foot).appendChild(h('span', { class: 'bl-img-muted', text: 'Loading…' }));
-      api('library' + qs({ s: st.s, filter: st.filter, page: st.page, per: 48 })).then(function (d) {
+      api('library' + qargs({ page: st.page, per: st.per })).then(function (d) {
         clear(grid); clear(foot);
+        st.total = d.total; pageIds = d.rows.map(function (r) { return r.id; });
         d.rows.forEach(function (r) {
-          grid.appendChild(h('figure', { class: 'bl-img-card', onclick: function () { openItem(r.id); } },
-            h('div', { class: 'bl-img-card__img', style: { backgroundImage: 'url("' + r.thumb + '")' } }, r.issues.length ? h('span', { class: 'bl-img-issue', text: r.issues.length }) : null),
-            h('figcaption', null, h('div', { class: 'bl-img-card__t', text: r.title || '(untitled)' }), h('div', { class: 'bl-img-card__m' }, badge(r.tier, r.tier_label)), h('div', { class: 'bl-img-card__s', text: (r.used ? 'Used ' + r.used + '×' : 'Not used') + ' · ' + r.mime }))));
+          var pick = h('label', { class: 'bl-img-pick', title: 'Select', onclick: function (e) { e.stopPropagation(); e.preventDefault(); toggle(r.id, e); } }, h('input', { type: 'checkbox', tabindex: -1 }));
+          var hint = r.likely && r.likely.length ? h('span', { class: 'bl-img-likely', title: 'Why: ' + r.likely.join('; '), text: 'Probably ours' }) : null;
+          grid.appendChild(h('figure', { class: 'bl-img-card', 'data-id': r.id, onclick: function (e) { if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e); return; } openItem(r.id); } },
+            h('div', { class: 'bl-img-card__img', style: { backgroundImage: 'url("' + r.thumb + '")' } }, pick, r.issues.length ? h('span', { class: 'bl-img-issue', text: r.issues.length }) : null),
+            h('figcaption', null,
+              h('div', { class: 'bl-img-card__t', text: r.title || '(untitled)' }),
+              h('div', { class: 'bl-img-card__m' }, badge(r.tier, r.tier_label), hint),
+              h('div', { class: 'bl-img-card__s', title: r.file, text: r.file }),
+              h('div', { class: 'bl-img-card__s', text: (r.used ? 'Used ' + r.used + '×' : 'Not used') + ' · ' + r.date }))));
         });
         var pages = Math.ceil(d.total / d.per);
         foot.appendChild(h('span', { class: 'bl-img-muted', text: d.total + ' image(s)' + (d.counts.index_built ? '' : ' · usage counts need Tools → Build usage index') }));
         if (pages > 1) {
-          if (st.page > 1) foot.appendChild(btn('‹ Prev', function () { st.page--; load(); }));
+          if (st.page > 1) foot.appendChild(btn('‹ Prev', function () { st.page--; load(); window.scrollTo(0, 0); }));
           foot.appendChild(h('span', { text: ' Page ' + st.page + ' of ' + pages + ' ' }));
-          if (st.page < pages) foot.appendChild(btn('Next ›', function () { st.page++; load(); }));
+          if (st.page < pages) foot.appendChild(btn('Next ›', function () { st.page++; load(); window.scrollTo(0, 0); }));
         }
+        paintSel();
       }).catch(function (e) { clear(foot).appendChild(h('div', { class: 'bl-img-err', text: e.message })); });
     }
     function openItem(id) {
+      if (!drawerOpen) { drawerOpen = true; lockScroll(); }
       drawer.hidden = false; clear(drawer).appendChild(h('p', { class: 'bl-img-muted', text: 'Loading…' }));
       history.replaceState(null, '', location.pathname + '?page=bl-images-library&item=' + id);
-      renderItem(drawer, id, function () { drawer.hidden = true; history.replaceState(null, '', location.pathname + '?page=bl-images-library'); load(); });
+      renderItem(drawer, id, function () { drawer.hidden = true; if (drawerOpen) { drawerOpen = false; unlockScroll(); } history.replaceState(null, '', location.pathname + '?page=bl-images-library'); load(); });
     }
+
+    function markDialog(ids) {
+      var ov = h('div', { class: 'bl-img-modal', role: 'dialog', 'aria-modal': 'true' });
+      var inner = h('div', { class: 'bl-img-modal__in bl-img-modal__in--form' });
+      var body = h('div', { class: 'bl-img-modal__body' });
+      function close() { ov.remove(); unlockScroll(); document.removeEventListener('keydown', esc); }
+      function esc(e) { if (e.key === 'Escape' && !running) close(); }
+      var running = false;
+      var creator = h('input', { type: 'text', value: C.org + ' staff' });
+      var holder = h('input', { type: 'text', value: C.org });
+      var people = select('people', [['', '— leave as it is —']].concat(PEOPLE), '');
+      var note = h('textarea', { rows: 2, placeholder: 'Optional — e.g. "2024 Awards Dinner, photographer Jane Doe, hired by DPF"' });
+      var caps = h('input', { type: 'checkbox' });
+      var agree = h('input', { type: 'checkbox' });
+      var bar = h('div', { class: 'bl-img-progress' }, h('span'));
+      var out = h('div', { class: 'bl-img-log' });
+      var thumbs = h('div', { class: 'bl-img-thumbs' });
+      ids.slice(0, 24).forEach(function (id) {
+        var c = grid.querySelector('.bl-img-card[data-id="' + id + '"] .bl-img-card__img');
+        if (c) thumbs.appendChild(h('span', { class: 'bl-img-thumb', style: { backgroundImage: c.style.backgroundImage } }));
+      });
+      if (ids.length > 24) thumbs.appendChild(h('span', { class: 'bl-img-muted', text: '+ ' + (ids.length - 24) + ' more' }));
+      var go = btn('Mark ' + ids.length + ' image(s) as DPF-owned', function () {
+        if (!agree.checked) { toast('Tick the confirmation first.', true); return; }
+        if (!creator.value.trim()) { toast('Enter who made these images.', true); return; }
+        running = true; go.disabled = true; cancel.disabled = true;
+        var batch = new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
+        var i = 0, marked = 0, skipped = 0, failed = 0;
+        (function next() {
+          if (i >= ids.length) {
+            running = false; cancel.disabled = false; cancel.textContent = 'Close';
+            out.insertBefore(h('div', { class: 'bl-img-ok', text: 'Done: ' + marked + ' marked as DPF-owned · ' + skipped + ' skipped (already had provenance) · ' + failed + ' failed.' }), out.firstChild);
+            ids.forEach(function (id) { delete sel[id]; }); load();
+            return;
+          }
+          var chunk = ids.slice(i, i + 20); i += chunk.length;
+          api('library/mark-dpf', { method: 'POST', body: { ids: chunk, creator: creator.value, holder: holder.value, people: people.value, note: note.value, write_captions: caps.checked, agreed: true, batch: batch } }).then(function (d) {
+            d.results.forEach(function (r) {
+              if (r.status === 'marked') marked++; else if (r.status === 'skip') skipped++; else { failed++; out.appendChild(h('div', { class: 'bl-img-flag', text: '#' + r.id + ': ' + r.why })); }
+            });
+            bar.firstChild.style.width = Math.round(i / ids.length * 100) + '%';
+            next();
+          }).catch(function (e) { running = false; cancel.disabled = false; go.disabled = false; toast(e.message, true); });
+        })();
+      }, 'button-primary');
+      var cancel = btn('Cancel', function () { if (!running) close(); });
+      body.appendChild(h('div', { class: 'bl-img-form' },
+        h('h2', { text: 'Mark ' + ids.length + ' image(s) as DPF-owned' }),
+        thumbs,
+        field('Made by', creator, 'Who created them — e.g. “DPF staff”, a named event photographer hired by DPF, or “DPF (AI-generated with Claude)”.'),
+        field('Copyright holder', holder),
+        field('People in these images', people, 'Awards Dinner and event photos are usually “Covered by event photography notice”.'),
+        field('Note (optional)', note),
+        h('label', { class: 'bl-img-chk' }, caps, h('span', { text: 'Also write the credit into any EMPTY captions (existing captions are never changed)' })),
+        h('label', { class: 'bl-img-chk' }, agree, h('span', { text: 'I confirm these images were created by or for ' + C.org + ', or ' + C.orgShort + ' otherwise owns the right to use them. My name, account and the time are recorded with each image.' })),
+        h('div', { class: 'bl-img-row' }, go, cancel), bar, out));
+      inner.appendChild(h('button', { type: 'button', class: 'bl-img-modal__x', 'aria-label': 'Close', onclick: function () { if (!running) close(); } }, '×'));
+      inner.appendChild(body); ov.appendChild(inner);
+      ov.addEventListener('click', function (e) { if (e.target === ov && !running) close(); });
+      document.addEventListener('keydown', esc);
+      document.body.appendChild(ov); lockScroll();
+    }
+
     load();
     if (+C.itemParam > 0) openItem(+C.itemParam);
   }
@@ -621,6 +764,7 @@
     var tbl = h('div');
     var f = select('filter', [['issues', 'Has issues'], ['all', 'All images'], ['unverified', 'No provenance'], ['people', 'People need a release'], ['unused', 'Not used anywhere'], ['notwebp', 'Not WebP'], ['noalt', 'Missing alt text']], 'issues');
     f.addEventListener('change', function () { st.filter = f.value; st.page = 1; load(); });
+    if (C.isAdmin) root.appendChild(matcherPanel());
     root.appendChild(sum); root.appendChild(h('div', { class: 'bl-img-row' }, f, h('a', { class: 'button', href: C.csv }, 'Export full audit (CSV)'))); root.appendChild(tools); root.appendChild(tbl);
     var log = h('div', { class: 'bl-img-log' });
     tools.appendChild(runner('Adopt (BL) Slide Editor Wikimedia imports', 'tools/adopt', function (d) { return d.results.map(function (r) { return '#' + r.id + ' ' + r.status + (r.why ? ' — ' + r.why : ''); }); }, log));
@@ -651,6 +795,126 @@
       }).catch(function (e) { clear(tbl).appendChild(h('div', { class: 'bl-img-err', text: e.message })); });
     }
     load();
+  }
+
+  /* ================================================================ SOURCE MATCHER */
+  function matcherPanel() {
+    var wrap = h('div');
+    var stats = h('div', { class: 'bl-img-stats bl-img-stats--match' });
+    var ctrl = h('div', { class: 'bl-img-row' });
+    var info = h('div', { class: 'bl-img-muted' });
+    var listBox = h('div');
+    var cur = { status: '', page: 1 };
+    var driving = false, poll = null, last = null;
+    var bg = h('input', { type: 'checkbox' });
+    var skip = h('input', { type: 'checkbox' });
+    bg.addEventListener('change', function () { api('match/control', { method: 'POST', body: { background: bg.checked } }).then(paint); });
+    skip.addEventListener('change', function () { api('match/control', { method: 'POST', body: { skip_likely: skip.checked } }).then(paint); });
+    var startB = btn('Start', function () {
+      api('match/control', { method: 'POST', body: { running: true } }).then(function (d) { paint(d); drive(); });
+    }, 'button-primary');
+    var pauseB = btn('Pause', function () { driving = false; api('match/control', { method: 'POST', body: { running: false } }).then(paint); });
+    var ORDER = ['matched', 'review', 'blocked', 'stock', 'news', 'likely_dpf', 'none', 'rejected', 'dpf_marked'];
+    function paint(d) {
+      last = d;
+      var c = d.counts, total = d.waiting;
+      ORDER.forEach(function (k) { if (k !== 'dpf_marked') total += c[k] || 0; });
+      clear(stats);
+      stats.appendChild(h('div', { class: 'bl-img-stat' }, h('b', { text: d.waiting }), h('span', { text: 'Waiting to be checked' })));
+      ORDER.forEach(function (k) {
+        var n = c[k] || 0;
+        stats.appendChild(h('button', { type: 'button', class: 'bl-img-stat bl-img-stat--' + k + (cur.status === k ? ' is-on' : ''), onclick: function () { cur.status = k; cur.page = 1; paint(last); loadList(); } }, h('b', { text: n }), h('span', { text: d.labels[k] })));
+      });
+      bg.checked = !!d.state.background; skip.checked = !!d.state.skip_likely;
+      startB.hidden = !!d.state.running || d.waiting === 0;
+      pauseB.hidden = !d.state.running;
+      clear(info);
+      info.appendChild(h('span', { text: d.state.running ? 'Running… ' + (d.state.processed || 0) + ' checked so far' + (d.busy ? ' (background step in progress)' : '') : (d.waiting ? 'Paused.' : 'All images without provenance have been checked.') }));
+      if (d.paused_for) info.appendChild(h('span', { text: ' · Wikimedia asked us to slow down — resuming in about ' + Math.ceil(d.paused_for / 60) + ' min.' }));
+      if (d.ov_paused) info.appendChild(h('span', { text: ' · Openverse is rate-limiting us; using Wikimedia only for now.' }));
+      if (d.state.last_error) info.appendChild(h('span', { class: 'bl-img-flag', text: ' · Last error: ' + d.state.last_error }));
+      if (d.done && d.done.length) info.appendChild(h('div', { text: 'Just checked: ' + d.done.map(function (x) { return '#' + x.id + ' → ' + (d.labels[x.status] || x.status); }).join(' · ') }));
+    }
+    function drive() {
+      if (driving) return;
+      driving = true;
+      (function step() {
+        if (!driving || !last || !last.state.running) { driving = false; return; }
+        api('match/step', { method: 'POST', body: {} }).then(function (d) {
+          paint(d);
+          if (cur.status) loadList(true);
+          if (d.state.running && d.waiting > 0) setTimeout(step, d.paused_for ? Math.min(d.paused_for * 1000 + 1000, 60000) : (d.busy ? 8000 : 400)); else driving = false;
+        }).catch(function (e) { driving = false; toast(e.message, true); });
+      })();
+    }
+    function requeueB(statuses, label) {
+      return btn(label, function (e) {
+        var b = e.target; busy(b, true);
+        api('match/requeue', { method: 'POST', body: { statuses: statuses } }).then(function (d) { busy(b, false); toast(d.requeued + ' image(s) put back in the queue.'); refresh(); }).catch(function (er) { busy(b, false); toast(er.message, true); });
+      });
+    }
+    function loadList(quiet) {
+      if (!cur.status) return;
+      if (!quiet) clear(listBox).appendChild(h('p', { class: 'bl-img-muted', text: 'Loading…' }));
+      api('match/list' + qs({ status: cur.status, page: cur.page })).then(function (d) {
+        clear(listBox);
+        var head = h('div', { class: 'bl-img-row' }, h('strong', { text: last.labels[cur.status] + ' — ' + d.total }));
+        if (cur.status === 'likely_dpf') head.appendChild(h('a', { class: 'button button-primary', href: C.adminUrl + 'admin.php?page=bl-images-library&filter=likely' }, 'Open these in Library to mark them'));
+        if (cur.status === 'none' || cur.status === 'rejected') head.appendChild(requeueB([cur.status], 'Check these again'));
+        if (cur.status === 'likely_dpf') head.appendChild(requeueB(['likely_dpf'], 'Search these too'));
+        listBox.appendChild(head);
+        if (!d.rows.length) { listBox.appendChild(h('p', { class: 'bl-img-muted', text: 'Nothing here.' })); return; }
+        d.rows.forEach(function (r) { listBox.appendChild(matchRow(r)); });
+        var pages = Math.ceil(d.total / d.per);
+        if (pages > 1) listBox.appendChild(h('div', { class: 'bl-img-foot' }, cur.page > 1 ? btn('‹ Prev', function () { cur.page--; loadList(); }) : null, ' Page ' + cur.page + ' of ' + pages + ' ', cur.page < pages ? btn('Next ›', function () { cur.page++; loadList(); }) : null));
+      }).catch(function (e) { clear(listBox).appendChild(h('div', { class: 'bl-img-err', text: e.message })); });
+    }
+    function matchRow(r) {
+      var m = r.match || {};
+      var open = h('a', { href: C.adminUrl + 'admin.php?page=bl-images-library&item=' + r.id, target: '_blank' }, 'Open');
+      var ours = h('div', { class: 'bl-img-mrow__ours' }, h('span', { class: 'bl-img-thumb bl-img-thumb--lg', style: { backgroundImage: 'url("' + r.thumb + '")' } }),
+        h('strong', { text: r.title || '(untitled)' }), h('small', { class: 'bl-img-muted', text: r.file + ' · ' + (r.used ? 'used ' + r.used + '×' : 'not used') }), open);
+      var right = h('div', { class: 'bl-img-mrow__cands' });
+      if (cur.status === 'matched') {
+        right.appendChild(h('div', null, h('span', { class: 'bl-img-ok', text: '✓ ' + (r.license || 'recorded') + ' ' }), r.source ? h('a', { href: r.source, target: '_blank', rel: 'noopener', text: 'source page ↗' }) : null));
+        if (m.method) right.appendChild(h('small', { class: 'bl-img-muted', text: m.method === 'exact' ? 'Exact file match' : 'Visual match' }));
+      } else {
+        if (m.reason) right.appendChild(h('div', { class: 'bl-img-muted', text: m.reason }));
+        (m.candidates || []).forEach(function (c, i) {
+          if (!c.thumb && !c.landing_url) return;
+          var acts = h('div', { class: 'bl-img-row' });
+          if (cur.status === 'review') {
+            var acc = btn(c.allowed === false ? 'This is it (license not allowed)' : 'Yes, same picture — record it', function () {
+              busy(acc, true);
+              api('match/accept', { method: 'POST', body: { id: r.id, idx: i } }).then(function (d) { toast(d.status === 'matched' ? 'Recorded.' : 'License not allowed — flagged to replace.', d.status !== 'matched'); refresh(); loadList(true); }).catch(function (e) { busy(acc, false); toast(e.message, true); });
+            }, c.allowed === false ? '' : 'button-primary');
+            acts.appendChild(acc);
+          }
+          right.appendChild(h('div', { class: 'bl-img-cand' },
+            c.thumb ? h('span', { class: 'bl-img-thumb bl-img-thumb--lg', style: { backgroundImage: 'url("' + c.thumb + '")' } }) : null,
+            h('div', null,
+              h('div', null, h('a', { href: c.landing_url, target: '_blank', rel: 'noopener', text: (c.title || c.source_id) + ' ↗' })),
+              h('small', { class: c.allowed === false ? 'bl-img-flag' : 'bl-img-muted', text: (c.provider_name || c.source) + ' · ' + (c.license || '') + (typeof c.distance === 'number' ? ' · difference ' + c.distance + '/64' : '') }),
+              acts)));
+        });
+        if (cur.status === 'review') {
+          var rej = btn('None of these', function () { busy(rej, true); api('match/reject', { method: 'POST', body: { id: r.id } }).then(function () { refresh(); loadList(true); }).catch(function (e) { busy(rej, false); toast(e.message, true); }); });
+          right.appendChild(rej);
+        }
+      }
+      return h('div', { class: 'bl-img-mrow' }, ours, right);
+    }
+    function refresh() { return api('match/status').then(function (d) { paint(d); if (d.state.running && !driving) drive(); return d; }); }
+
+    ctrl.appendChild(startB); ctrl.appendChild(pauseB);
+    ctrl.appendChild(h('label', { class: 'bl-img-chk' }, bg, h('span', { text: 'Keep going in the background when this page is closed' })));
+    ctrl.appendChild(h('label', { class: 'bl-img-chk' }, skip, h('span', { text: 'Don’t search images that look like DPF’s own (mark those in Library)' })));
+    wrap.appendChild(section('Find sources for images without provenance', h('div', null,
+      h('p', { class: 'bl-img-muted', text: 'Checks each image with no provenance (ones used on the site first): an exact file match on Wikimedia Commons, then a name search compared picture-to-picture. Certain matches under an allowed license are recorded automatically; anything less certain waits for you below. Click a number to see that pile.' }),
+      ctrl, info, stats, listBox)));
+    refresh().catch(function (e) { info.textContent = e.message; });
+    poll = setInterval(function () { if (!driving && document.body.contains(wrap)) refresh().catch(function () {}); }, 15000);
+    return wrap;
   }
 
   /** A button that calls a batch endpoint repeatedly until remaining = 0, logging each pass. */
@@ -925,10 +1189,12 @@
     o = o || {};
     var ov = h('div', { class: 'bl-img-modal' });
     var inner = h('div', { class: 'bl-img-modal__in' });
-    var x = h('button', { type: 'button', class: 'bl-img-modal__x', 'aria-label': 'Close', onclick: function () { ov.remove(); } }, '×');
+    var closed = false;
+    function close() { if (closed) return; closed = true; ov.remove(); unlockScroll(); }
+    var x = h('button', { type: 'button', class: 'bl-img-modal__x', 'aria-label': 'Close', onclick: close }, '×');
     var body = h('div', { class: 'bl-img-modal__body' });
-    inner.appendChild(x); inner.appendChild(body); ov.appendChild(inner); document.body.appendChild(ov);
-    mount(body, { view: 'find', embedded: true, onImported: function (atts) { if (o.onSelect) o.onSelect(atts); if (!o.multiple) setTimeout(function () { ov.remove(); }, 600); }, onPickExisting: function (id) { api('item/' + id).then(function (s) { if (o.onSelect) o.onSelect([s]); ov.remove(); }); } });
+    inner.appendChild(x); inner.appendChild(body); ov.appendChild(inner); document.body.appendChild(ov); lockScroll();
+    mount(body, { view: 'find', embedded: true, onImported: function (atts) { if (o.onSelect) o.onSelect(atts); if (!o.multiple) setTimeout(close, 600); }, onPickExisting: function (id) { api('item/' + id).then(function (s) { if (o.onSelect) o.onSelect([s]); close(); }); } });
   }
 
   window.BLImages = { mount: mount, open: open, api: api };
@@ -938,8 +1204,8 @@
     if (el) mount(el);
     var hb = document.querySelector('.bl-img-help-btn'), hm = document.getElementById('bl-img-help');
     if (hb && hm) {
-      hb.addEventListener('click', function () { hm.hidden = false; });
-      hm.addEventListener('click', function (e) { if (e.target === hm || e.target.classList.contains('bl-img-modal__x')) hm.hidden = true; });
+      hb.addEventListener('click', function () { if (hm.hidden) { hm.hidden = false; lockScroll(); } });
+      hm.addEventListener('click', function (e) { if (e.target === hm || e.target.classList.contains('bl-img-modal__x')) { hm.hidden = true; unlockScroll(); } });
     }
   });
 })();

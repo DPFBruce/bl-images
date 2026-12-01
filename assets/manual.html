@@ -94,7 +94,7 @@
   </table>
 
   <h2 id="library">5. The Library &amp; each image</h2>
-  <p><strong>Library</strong> searches title, alt text, creator, credit and Claude's keywords, with filters for <em>Has issues · No provenance · People need a release · Not used anywhere · Not WebP · Missing alt text</em>. WordPress's own Media Library search also matches alt text, credits and keywords now. Click an image to open its panel:</p>
+  <p><strong>Library</strong> searches title, file name, alt text, creator, credit and Claude's keywords (every word must match), with filters for <em>No provenance · No provenance — used on the site · Probably ours · Has issues · People need a release · Used / Not used · Not WebP · Missing alt text</em>, an upload-month filter and a <em>Used on a page titled…</em> filter. WordPress's own Media Library search also matches alt text, credits and keywords now. Click an image to open its panel:</p>
   <ul>
     <li><strong>Focal point</strong>: click the subject. Every cropped slot (sliders, cards, banners) centers on it.</li>
     <li><strong>Metadata</strong>: title, alt, description, keywords, people status. Or <strong>Rewrite alt with Claude</strong>. Every change is recorded in the ledger. The caption/credit line is automatic.</li>
@@ -105,6 +105,11 @@
     <li><strong>History</strong>: the image's ledger entries.</li>
   </ul>
   <p>Images that were in the library before (BL) Images show <strong>"No provenance"</strong> with a form to record where they came from. If you don't know, consider replacing the image.</p>
+  <h3>Making the existing collection safe</h3>
+  <ol>
+    <li><strong>Mark DPF's own images first</strong> (Library). Tick images, shift-click to tick a range, or use <strong>Select all … matching</strong>, then <strong>Mark … as DPF-owned</strong>. Filters that gather them quickly: <em>Probably ours</em> (file names like <code>COVER_</code>, "webinar", "awards", images used on or uploaded to Awards / Dinner / Gala / Webinar pages; hover the yellow <em>Probably ours</em> tag to see why), <em>Any upload month</em>, and <em>Used on a page titled…</em>. Search also matches file names. Enter who made them and who holds the copyright, optionally the people status (event photos: <em>Covered by event photography notice</em>), and confirm. Each image gets its own provenance record and ledger entry in your name, plus one entry for the batch. Images that already have provenance are skipped; existing captions are never changed.</li>
+    <li><strong>Then find sources for the rest</strong> (License Audit → <em>Find sources for images without provenance</em>), described in section 9.</li>
+  </ol>
 
   <h2 id="releases">6. Releases: how it's done in real life</h2>
   <p>A free license covers the <strong>photo's copyright</strong>, not the <strong>person in it</strong>. Using someone's recognizable face alongside advocacy or fundraising can imply they endorse it. Professionals handle that three ways, and so does this plugin:</p>
@@ -150,6 +155,24 @@
     <li><strong>Adopt (BL) Slide Editor Wikimedia imports</strong>: brings older Slide Editor imports into the ledger, re-checks their license today, and flags any outside the safe tiers for replacement.</li>
     <li><strong>Write missing alt text with Claude</strong>: works across the whole library.</li>
   </ul>
+  <h3>Find sources for images without provenance</h3>
+  <p>Press <strong>Start</strong>. It checks every image that has no provenance, images used on the site first, and keeps going in the background if you close the page (untick that box to run only while the page is open). For each image:</p>
+  <ul>
+    <li><strong>Exact file match</strong>: Wikimedia Commons indexes every file's fingerprint, so an image downloaded from Commons and uploaded unchanged is found with certainty.</li>
+    <li><strong>Visual match</strong>: the file name is turned into a search on Commons (then Openverse), results of a different shape are ignored, and each remaining one is compared picture-to-picture (a difference out of 64; 0 = identical).</li>
+    <li><strong>Name clues</strong>, no searching: stock-agency names (Shutterstock, Getty…) and news-site names (NYT, AP, Reuters…). Images that look like DPF's own are skipped by default so you can mark them in Library instead.</li>
+  </ul>
+  <p>Click any number to see that pile:</p>
+  <ul>
+    <li><strong>Found &amp; recorded</strong>: an exact match, or a near-identical picture of the same shape (difference 2 or less), under an allowed license. Recorded automatically with the source, license, creator, a saved copy of the source's license statement, an Internet Archive capture and a ledger entry. The record says plainly that the source was found afterwards, on that date, and keeps the original upload date and uploader. The credit goes into the caption only if the caption was empty.</li>
+    <li><strong>Needs your review</strong>: a similar picture (difference 3–10). Compare the two thumbnails, then <em>Yes, same picture — record it</em> (recorded in your name) or <em>None of these</em>.</li>
+    <li><strong>Found — license not allowed</strong>: the picture exists, but only under a license outside your two tiers (share-alike, non-commercial…). Replace it.</li>
+    <li><strong>Stock agency — verify license</strong>: confirm DPF actually licensed it, then record that in the image's panel (<em>The owner gave DPF permission</em>), or replace it.</li>
+    <li><strong>News / wire photo — replace</strong>: the highest-risk pile. Use <em>Replace this image</em>.</li>
+    <li><strong>Probably DPF's own</strong>: opens them in Library to mark.</li>
+    <li><strong>No match found</strong>: a person decides: record where it came from, or replace it. <em>Check these again</em> re-runs them later.</li>
+  </ul>
+  <p>If Wikimedia asks it to slow down, it pauses for a few minutes and carries on by itself.</p>
 
   <h2 id="claim">10. If a claim ever arrives</h2>
   <ol>

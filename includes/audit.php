@@ -55,6 +55,9 @@ function bl_img_audit_row( $id ) {
 	}
 	$th = wp_get_attachment_image_src( $id, 'thumbnail' );
 	return array(
+		'likely'    => $prov ? array() : bl_img_likely_dpf_reasons( $id ),
+		'match'     => (string) get_post_meta( $id, '_bl_img_match_status', true ),
+		'file'      => basename( (string) get_post_meta( $id, '_wp_attached_file', true ) ),
 		'id'        => (int) $id,
 		'title'     => $p ? $p->post_title : '',
 		'thumb'     => $th ? $th[0] : '',
@@ -108,9 +111,30 @@ function bl_img_audit( $args ) {
 	if ( 'noalt' === $filter ) {
 		$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} a WHERE a.post_id = p.ID AND a.meta_key = '_wp_attachment_image_alt' AND a.meta_value <> '')";
 	}
+	if ( 'likely' === $filter ) {
+		$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} lk WHERE lk.post_id = p.ID AND lk.meta_key = '_bl_img_ledger_id') AND " . bl_img_likely_dpf_sql();
+	}
+	if ( 'used' === $filter ) {
+		$where .= ' AND EXISTS (SELECT 1 FROM ' . bl_img_usage_table() . ' u WHERE u.attachment_id = p.ID)';
+	}
+	if ( 'unverified_used' === $filter ) {
+		$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} lk WHERE lk.post_id = p.ID AND lk.meta_key = '_bl_img_ledger_id') AND EXISTS (SELECT 1 FROM " . bl_img_usage_table() . ' u WHERE u.attachment_id = p.ID)';
+	}
+	if ( ! empty( $args['month'] ) && preg_match( '/^\d{4}-\d{2}$/', $args['month'] ) ) {
+		$where .= $wpdb->prepare( ' AND p.post_date LIKE %s', $args['month'] . '%' );
+	}
+	if ( ! empty( $args['usedon'] ) ) {
+		$where .= $wpdb->prepare( ' AND EXISTS (SELECT 1 FROM ' . bl_img_usage_table() . " uo JOIN {$wpdb->posts} upo ON upo.ID = uo.object_id AND uo.object_type IN ('post','meta') WHERE uo.attachment_id = p.ID AND upo.post_title LIKE %s)", '%' . $wpdb->esc_like( trim( (string) $args['usedon'] ) ) . '%' );
+	}
 	if ( '' !== $s ) {
-		$like   = '%' . $wpdb->esc_like( $s ) . '%';
-		$where .= $wpdb->prepare( " AND ( p.post_title LIKE %s OR p.post_excerpt LIKE %s OR EXISTS (SELECT 1 FROM {$wpdb->postmeta} sm WHERE sm.post_id = p.ID AND sm.meta_key IN ('_wp_attachment_image_alt','_bl_img_creator','_bl_img_keywords') AND sm.meta_value LIKE %s) )", $like, $like, $like );
+		// Every word must match somewhere — title, caption, alt, creator, keywords or FILE NAME.
+		foreach ( array_slice( array_filter( preg_split( '/\s+/', $s ) ), 0, 6 ) as $word ) {
+			$like   = '%' . $wpdb->esc_like( $word ) . '%';
+			$where .= $wpdb->prepare( " AND ( p.post_title LIKE %s OR p.post_excerpt LIKE %s OR EXISTS (SELECT 1 FROM {$wpdb->postmeta} sm WHERE sm.post_id = p.ID AND sm.meta_key IN ('_wp_attachment_image_alt','_bl_img_creator','_bl_img_keywords','_wp_attached_file') AND sm.meta_value LIKE %s) )", $like, $like, $like );
+		}
+	}
+	if ( ! empty( $args['ids_only'] ) ) {
+		return array_map( 'intval', $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p $join WHERE $where ORDER BY p.post_date DESC LIMIT 3000" ) );
 	}
 	$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} p $join WHERE $where" );
 	$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p $join WHERE $where ORDER BY p.post_date DESC LIMIT %d OFFSET %d", $per, ( $page - 1 ) * $per ) );
